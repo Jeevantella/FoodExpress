@@ -148,15 +148,32 @@ export function ensureDefaultSettings() {
 
 function ensureCentralHubs() {
   const insertHub = db.prepare(
-    `INSERT OR IGNORE INTO central_hubs (name, city, latitude, longitude)
-     VALUES (?, 'Bengaluru', ?, ?)`
+    `INSERT OR IGNORE INTO central_hubs (code, name, city, latitude, longitude)
+     VALUES (?, ?, 'Bengaluru', ?, ?)`
   );
-  insertHub.run('FoodExpress Central Hub - CBD', 12.9716, 77.5946);
-  insertHub.run('FoodExpress Central Hub - South', 12.9279, 77.6271);
-  insertHub.run('FoodExpress Central Hub - East', 12.9784, 77.6934);
+  insertHub.run('CBD_HUB', 'FoodExpress Central Hub - CBD', 12.9716, 77.5946);
+  insertHub.run('SOUTH_HUB', 'FoodExpress Central Hub - South', 12.9279, 77.6271);
+  insertHub.run('NORTH_HUB', 'FoodExpress Central Hub - North', 13.0285, 77.5946);
+  insertHub.run('EAST_HUB', 'FoodExpress Central Hub - East', 12.9784, 77.6934);
+  insertHub.run('WEST_HUB', 'FoodExpress Central Hub - West', 12.9719, 77.5190);
+  db.prepare(
+    `UPDATE central_hubs SET code = 'CBD_HUB' WHERE name = 'FoodExpress Central Hub - CBD'`
+  ).run();
+  db.prepare(
+    `UPDATE central_hubs SET code = 'SOUTH_HUB' WHERE name = 'FoodExpress Central Hub - South'`
+  ).run();
+  db.prepare(
+    `UPDATE central_hubs SET code = 'NORTH_HUB' WHERE name = 'FoodExpress Central Hub - North'`
+  ).run();
+  db.prepare(
+    `UPDATE central_hubs SET code = 'EAST_HUB' WHERE name = 'FoodExpress Central Hub - East'`
+  ).run();
+  db.prepare(
+    `UPDATE central_hubs SET code = 'WEST_HUB' WHERE name = 'FoodExpress Central Hub - West'`
+  ).run();
   db.prepare(
     `UPDATE central_hubs SET is_active = 1
-     WHERE name = 'FoodExpress Central Hub - CBD'`
+     WHERE code IN ('CBD_HUB', 'SOUTH_HUB', 'NORTH_HUB', 'EAST_HUB', 'WEST_HUB')`
   ).run();
 }
 

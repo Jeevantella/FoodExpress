@@ -14,7 +14,8 @@ import {
   processPendingQueue,
 } from '../services/peakLoadService.js';
 import { assignBestPartnerForOrder, releasePartnerForOrder } from '../services/deliveryAssignmentService.js';
-import { emitAdminEvent, emitHubMessage, emitHubOrderMessage, emitNotification, emitOrderUpdate } from '../services/socketService.js';
+import { emitAdminEvent, emitHubMessage, emitHubNewOrder, emitHubOrderMessage, emitNotification, emitOrderUpdate } from '../services/socketService.js';
+import { publishHubStream } from '../services/hubStreamService.js';
 
 const router = express.Router();
 
@@ -844,6 +845,17 @@ router.post('/customer/orders', ...customerOnly, orderPlacementLimiter, (req, re
     });
 
     finalizeOrderNotificationsAndEvents(createdOrder, restaurant, quote);
+
+    if (hubSelection) {
+      const hubPayload = {
+        hubId: hubSelection.hub.id,
+        orderId: createdOrder.id,
+        orderNumber: createdOrder.order_number,
+        status: createdOrder.status,
+      };
+      emitHubNewOrder(hubSelection.hub.id, hubPayload);
+      publishHubStream(hubSelection.hub.id, 'hub:new_order', hubPayload);
+    }
 
     res.status(201).json({
       message: isSimulatedOnline

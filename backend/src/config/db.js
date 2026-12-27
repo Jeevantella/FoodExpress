@@ -604,6 +604,14 @@ export function initializeSchema() {
      WHERE code IS NULL AND name LIKE '%East%'`
   ).run();
   db.prepare(
+    `UPDATE central_hubs SET code = 'NORTH_HUB'
+     WHERE code IS NULL AND name LIKE '%North%'`
+  ).run();
+  db.prepare(
+    `UPDATE central_hubs SET code = 'WEST_HUB'
+     WHERE code IS NULL AND name LIKE '%West%'`
+  ).run();
+  db.prepare(
     `UPDATE central_hubs SET code = 'HUB_' || id WHERE code IS NULL`
   ).run();
   const userColumns = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);

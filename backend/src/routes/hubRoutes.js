@@ -300,26 +300,31 @@ router.post('/orders/:orderId/assign-rider', (req, res) => {
     return res.status(400).json({ error: 'A valid riderId is required.' });
   }
   const rider = db
-    .prepare(
-      `SELECT dp.id, dp.name
-       FROM hub_riders hr JOIN delivery_partners dp ON dp.id = hr.partner_id
-       WHERE hr.hub_id = ? AND hr.partner_id = ? AND hr.is_active = 1`
-    )
-    .get(req.hub.id, riderId);
+    .prepare('SELECT dp.id, dp.name, dp.availability_status FROM delivery_partners dp WHERE dp.id = ?')
+    .get(riderId);
   if (!rider) {
-    const exists = db.prepare('SELECT 1 FROM delivery_partners WHERE id = ?').get(riderId);
-    return res.status(exists ? 403 : 404).json({
-      error: exists ? 'Access denied. This rider is not assigned to your Central Hub.' : 'Rider not found.',
-    });
+    return res.status(404).json({ error: `Rider ${riderId} was not found.` });
   }
 
-  const assignment = assignBestPartnerForOrder(orderId, {
-    mode: 'manual',
-    forcedPartnerId: rider.id,
-    notifyCustomer: true,
-    adminUser: req.user,
-  });
-  if (!assignment) return res.status(409).json({ error: 'Order is terminal or rider assignment could not be completed.' });
+  if (['Delivered', 'Cancelled', 'Rejected'].includes(order.status)) {
+    return res.status(409).json({ error: `Order #${order.order_number} is terminal (${order.status}) and cannot be assigned.` });
+  }
+
+  let assignment;
+  try {
+    assignment = assignBestPartnerForOrder(orderId, {
+      mode: 'manual',
+      forcedPartnerId: rider.id,
+      notifyCustomer: true,
+      adminUser: req.user,
+    });
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    throw err;
+  }
+  if (!assignment) {
+    return res.status(409).json({ error: 'Rider assignment transaction could not be completed. Please verify the rider is available and retry.' });
+  }
   logHubAudit(
     req,
     'RIDER_REASSIGNMENT',

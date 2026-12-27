@@ -79,7 +79,7 @@ export function HubDashboardPage() {
       load();
     };
     const refresh = () => load();
-    ['connected', 'batch_released', 'delivery_verified', 'hub:leg_arrived', 'hub:message'].forEach((eventName) => {
+    ['connected', 'batch_released', 'delivery_verified', 'hub:new_order', 'hub:leg_arrived', 'hub:message'].forEach((eventName) => {
       stream.addEventListener(eventName, refresh);
     });
     return () => stream.close();
@@ -135,11 +135,13 @@ export function HubDashboardPage() {
       refresh(payload);
     };
     hubSocket.on('hub:leg_arrived', refresh);
+    hubSocket.on('hub:new_order', refresh);
     hubSocket.on('hub:message', refresh);
     hubSocket.on('order-thread:message', refresh);
     hubSocket.on('hub:order_message', handleOrderMessage);
     return () => {
       hubSocket.off('hub:leg_arrived', refresh);
+      hubSocket.off('hub:new_order', refresh);
       hubSocket.off('hub:message', refresh);
       hubSocket.off('order-thread:message', refresh);
       hubSocket.off('hub:order_message', handleOrderMessage);
@@ -201,10 +203,17 @@ export function HubDashboardPage() {
     setBusy(`assign-${orderId}`);
     try {
       const hubKey = hub?.code || hub?.id;
-      await apiRequest(`/hub/${encodeURIComponent(hubKey)}/orders/${orderId}/assign-rider`, { method: 'POST', scope: 'hub', body: { riderId: Number(riderId) } });
+      const data = await apiRequest(`/hub/${encodeURIComponent(hubKey)}/orders/${orderId}/assign-rider`, {
+        method: 'POST',
+        scope: 'hub',
+        body: { riderId: Number(riderId) },
+      });
+      setError('');
+      setIncomingBanner(data.message || `Rider assigned to order #${orderId}.`);
       await load();
     } catch (err) {
       setError(err.message);
+      setIncomingBanner('');
     } finally {
       setBusy('');
     }

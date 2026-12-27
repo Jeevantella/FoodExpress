@@ -48,8 +48,8 @@ export function getPeakLoadSnapshot() {
     .prepare(
       `SELECT
         COUNT(*) AS total_partners,
-        SUM(CASE WHEN availability_status != 'offline' AND active_orders_count < max_capacity THEN 1 ELSE 0 END) AS available_partners,
-        COALESCE(SUM(max_capacity - active_orders_count), 0) AS free_slots
+        SUM(CASE WHEN availability_status != 'offline' THEN 1 ELSE 0 END) AS available_partners,
+        2147483647 AS free_slots
        FROM delivery_partners
        WHERE availability_status != 'offline'`
     )
@@ -324,9 +324,9 @@ export function clearSimulatedTraffic(adminUser) {
       db.prepare(
         `UPDATE delivery_partners
          SET active_orders_count = MAX(0, active_orders_count - ?),
-             availability_status = CASE WHEN availability_status = 'busy' AND (active_orders_count - ?) < max_capacity THEN 'available' ELSE availability_status END
+             availability_status = CASE WHEN availability_status = 'offline' THEN 'offline' ELSE 'available' END
          WHERE id = ?`
-      ).run(row.cnt, row.cnt, row.partner_id);
+      ).run(row.cnt, row.partner_id);
     }
 
     // Recalculate restaurant active counts cleanly

@@ -71,8 +71,8 @@ app.use('/api/auth', authRoutes);
 app.use('/api', customerRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/tracking', trackingRoutes);
-app.use('/api/hub/:hubId', hubRoutes);
 app.use('/api/hub', hubRoutes);
+app.use('/api/hub/:hubId', hubRoutes);
 
 app.use((_req, res) => {
   res.status(404).json({ error: 'API route not found.' });

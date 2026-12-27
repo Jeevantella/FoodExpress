@@ -88,7 +88,7 @@ router.get('/dashboard', (_req, res) => {
         (SELECT COUNT(*) FROM orders WHERE is_simulated = 0 AND status IN ('Cancelled', 'Rejected')) AS cancelledOrders,
         (SELECT COALESCE(ROUND(SUM(total_amount), 2), 0) FROM orders WHERE is_simulated = 0 AND status NOT IN ('Cancelled', 'Rejected')) AS totalRevenue,
         (SELECT COUNT(*) FROM users WHERE role = 'customer') AS registeredCustomers,
-        (SELECT COUNT(*) FROM delivery_partners WHERE availability_status != 'offline' AND active_orders_count < max_capacity) AS availablePartners,
+        (SELECT COUNT(*) FROM delivery_partners WHERE availability_status != 'offline') AS availablePartners,
         (SELECT COUNT(*) FROM delivery_partners) AS totalPartners`
     )
     .get();

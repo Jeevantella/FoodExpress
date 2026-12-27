@@ -31,6 +31,10 @@ export function HubLoginPage() {
         scope: 'hub',
         body: { email, password },
       });
+      if (data.token && data.user) {
+        setHubSession(data.token, data.user);
+        return;
+      }
       setInfo(data.message);
       setMode('otp');
     } catch (err) {

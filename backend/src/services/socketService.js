@@ -115,6 +115,11 @@ export function emitHubLegArrived(hubId, customerId, payload) {
   }
 }
 
+export function emitHubNewOrder(hubId, payload) {
+  if (!ioInstance) return;
+  ioInstance.to(`hub:${hubId}`).emit('hub:new_order', payload);
+}
+
 export function emitHubMessage(hubId, recipientUserId, recipientPartnerId, payload) {
   if (!ioInstance) return;
   ioInstance.to(`hub:${hubId}`).emit('hub:message', payload);

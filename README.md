@@ -61,6 +61,24 @@ You can also pass flags directly to `create-admin`:
 npm.cmd --prefix backend run create-admin -- --name "Admin Name" --email "admin@yourdomain.com" --mobile "9876543210" --password "StrongPassword"
 ```
 
+### Demo Central Hub Managers
+
+Create/update one demo manager account for each Central Hub:
+
+```powershell
+npm.cmd --prefix backend run create-hub-manager
+```
+
+| Hub | Manager email | Password |
+|---|---|---|
+| FoodExpress Central Hub - CBD | `cbd.manager@foodexpress.local` | `CbdHub123!` |
+| FoodExpress Central Hub - South | `south.manager@foodexpress.local` | `SouthHub123!` |
+| FoodExpress Central Hub - North | `north.manager@foodexpress.local` | `NorthHub123!` |
+| FoodExpress Central Hub - East | `east.manager@foodexpress.local` | `EastHub123!` |
+| FoodExpress Central Hub - West | `west.manager@foodexpress.local` | `WestHub123!` |
+
+Open `http://localhost:5174`, select/log in with the corresponding account, and use the matching hub console.
+
 ---
 
 ## Starting the Application (Windows PowerShell)

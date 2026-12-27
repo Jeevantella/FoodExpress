@@ -5,9 +5,9 @@ import { emitAdminEvent, emitNotification, emitOrderUpdate, emitTrackingLocation
 /**
  * Scores and selects the optimal delivery partner based on:
  *  1. Availability != 'offline'
- *  2. active_orders_count < max_capacity
+ *  2. No fixed active-order limit
  *  3. Distance from restaurant
- *  4. Lower active workload ratio
+ *  4. Lower active workload
  *  5. Higher partner rating as tie-breaker
  */
 export function findBestAvailablePartner(restaurantLat, restaurantLng, excludePartnerId = null) {
@@ -15,7 +15,6 @@ export function findBestAvailablePartner(restaurantLat, restaurantLng, excludePa
     .prepare(
       `SELECT * FROM delivery_partners
        WHERE availability_status != 'offline'
-         AND active_orders_count < max_capacity
          AND (? IS NULL OR id != ?)`
     )
     .all(excludePartnerId, excludePartnerId);
@@ -32,9 +31,9 @@ export function findBestAvailablePartner(restaurantLat, restaurantLng, excludePa
       partner.current_lat,
       partner.current_lng
     );
-    const loadRatio = partner.active_orders_count / Math.max(1, partner.max_capacity);
+    const workload = partner.active_orders_count;
     // Lower score is better: distance dominates, balanced with workload and rating bonus
-    const score = distanceKm * 0.65 + loadRatio * 5.0 * 0.35 - (partner.rating - 4.0) * 0.25;
+    const score = distanceKm * 0.65 + workload * 0.35 - (partner.rating - 4.0) * 0.25;
 
     if (score < bestScore) {
       bestScore = score;
@@ -77,18 +76,6 @@ export function assignBestPartnerForOrder(
       err.statusCode = 404;
       throw err;
     }
-    if (p.availability_status === 'offline') {
-      const err = new Error(`Delivery partner ${p.name} is currently offline.`);
-      err.statusCode = 400;
-      throw err;
-    }
-    if (p.active_orders_count >= p.max_capacity) {
-      const err = new Error(
-        `Delivery partner ${p.name} has reached maximum delivery capacity (${p.active_orders_count}/${p.max_capacity}).`
-      );
-      err.statusCode = 400;
-      throw err;
-    }
     chosenPartner = {
       ...p,
       distanceKm: haversineDistanceKm(order.rest_lat, order.rest_lng, p.current_lat, p.current_lng),
@@ -107,7 +94,7 @@ export function assignBestPartnerForOrder(
   const result = runTransaction(() => {
     // Re-check capacity atomically inside transaction
     const freshPartner = db.prepare('SELECT * FROM delivery_partners WHERE id = ?').get(chosenPartner.id);
-    if (!freshPartner || freshPartner.availability_status === 'offline' || freshPartner.active_orders_count >= freshPartner.max_capacity) {
+    if (!freshPartner) {
       return null;
     }
 
@@ -121,19 +108,18 @@ export function assignBestPartnerForOrder(
       db.prepare(
         `UPDATE delivery_partners
          SET active_orders_count = MAX(0, active_orders_count - 1),
-             availability_status = CASE WHEN availability_status = 'busy' AND (active_orders_count - 1) < max_capacity THEN 'available' ELSE availability_status END
+             availability_status = CASE WHEN availability_status = 'offline' THEN 'offline' ELSE 'available' END
          WHERE id = ?`
       ).run(prev.partner_id);
     }
 
     const newActiveCount = freshPartner.active_orders_count + 1;
-    const nextAvail = newActiveCount >= freshPartner.max_capacity ? 'busy' : 'available';
 
     db.prepare(
       `UPDATE delivery_partners
        SET active_orders_count = ?, availability_status = ?, updated_at = datetime('now')
        WHERE id = ?`
-    ).run(newActiveCount, nextAvail, freshPartner.id);
+    ).run(newActiveCount, 'available', freshPartner.id);
 
     db.prepare(
       `INSERT INTO delivery_assignments (order_id, partner_id, assignment_mode, assignment_score, distance_km, status, notes)
@@ -302,8 +288,7 @@ export function releasePartnerForOrder(orderId, { markDelivered = false } = {}) 
              completed_deliveries = completed_deliveries + ?,
              availability_status = CASE
                WHEN availability_status = 'offline' THEN 'offline'
-               WHEN (active_orders_count - 1) < max_capacity THEN 'available'
-               ELSE availability_status
+               ELSE 'available'
              END,
              updated_at = datetime('now')
          WHERE id = ?`
