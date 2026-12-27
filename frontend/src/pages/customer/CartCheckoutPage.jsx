@@ -40,6 +40,8 @@ export function CartCheckoutPage() {
   const [successInfo, setSuccessInfo] = useState(null);
   const [error, setError] = useState('');
   const [showLocationEditor, setShowLocationEditor] = useState(false);
+  const [hubMessages, setHubMessages] = useState([]);
+  const [hubMessage, setHubMessage] = useState('');
 
   // Unique idempotency key per cart session prevents duplicate orders on rapid/multiple clicks
   const idempotencyKey = useMemo(
@@ -57,8 +59,33 @@ export function CartCheckoutPage() {
     }
   }, [selectedLocation?.id, fetchCart]);
 
+  useEffect(() => {
+    if (!successInfo?.orderId) return;
+    apiRequest(`/customer/orders/${successInfo.orderId}/messages`, { scope: 'customer' })
+      .then((data) => setHubMessages(data.messages || []))
+      .catch(() => {});
+  }, [successInfo?.orderId]);
+
+  const sendHubMessage = async (event) => {
+    event.preventDefault();
+    if (!successInfo?.orderId || !hubMessage.trim()) return;
+    await apiRequest(`/customer/orders/${successInfo.orderId}/messages`, {
+      method: 'POST',
+      scope: 'customer',
+      body: { message: hubMessage.trim() },
+    });
+    setHubMessage('');
+    const data = await apiRequest(`/customer/orders/${successInfo.orderId}/messages`, { scope: 'customer' });
+    setHubMessages(data.messages || []);
+  };
+
   const items = cart.items || [];
   const quote = cart.quote;
+  const restaurants = cart.restaurants?.length
+    ? cart.restaurants
+    : cart.restaurant
+    ? [cart.restaurant]
+    : [];
 
   const activeSavedAddress = useMemo(() => {
     if (!savedAddresses.length) return null;
@@ -78,15 +105,21 @@ export function CartCheckoutPage() {
     }
     if (!quote?.withinServiceArea) {
       return quote?.hasLocation
-        ? `Selected address is ${quote.distanceKm} km away, outside the restaurant's ${quote.maxServiceRadiusKm} km delivery radius.`
+        ? restaurants.length > 1
+          ? `Selected address is ${quote.distanceKm} km from the Central Hub, outside its ${quote.maxServiceRadiusKm} km delivery radius.`
+          : `Selected address is ${quote.distanceKm} km away, outside the restaurant's ${quote.maxServiceRadiusKm} km delivery radius.`
         : 'Please select a delivery address with valid coordinates.';
     }
     if (!paymentMethod) return 'Please choose Online Payment or Cash on Delivery.';
     return null;
-  }, [customerToken, customerUser, items.length, activeSavedAddress, selectedLocation, quote, paymentMethod]);
+  }, [customerToken, customerUser, items.length, activeSavedAddress, selectedLocation, quote, paymentMethod, restaurants.length]);
 
   const handlePlaceOrder = async () => {
-    if (disabledReason || placing) return;
+    if (placing) return;
+    if (disabledReason) {
+      setError(disabledReason);
+      return;
+    }
     setError('');
     setPlacing(true);
 
@@ -172,6 +205,19 @@ export function CartCheckoutPage() {
                 <p>Amount Paid (Simulated): <strong>₹{successInfo.totalAmount}</strong></p>
               </div>
             )}
+            {successInfo && cart.centralHub && (
+              <div className="text-left rounded-xl border border-teal-200 dark:border-teal-800 p-3.5 space-y-2">
+                <p className="text-xs font-extrabold">Hub Manager: {cart.centralHub.manager?.name || cart.centralHub.name}</p>
+                {cart.centralHub.manager?.mobile && <a className="block text-xs text-teal-600" href={`tel:${cart.centralHub.manager.mobile}`}>{cart.centralHub.manager.mobile}</a>}
+                <div className="max-h-24 overflow-y-auto space-y-1">
+                  {hubMessages.map((item) => <p key={item.id} className="text-[11px] rounded bg-slate-100 dark:bg-slate-800 p-2">{item.message}</p>)}
+                </div>
+                <form onSubmit={sendHubMessage} className="flex gap-2">
+                  <input value={hubMessage} onChange={(e) => setHubMessage(e.target.value)} placeholder="Message hub manager" className="min-w-0 flex-1 rounded-lg border px-2 py-1.5 text-xs" />
+                  <button className="rounded-lg bg-teal-600 px-2 text-white text-xs">Send</button>
+                </form>
+              </div>
+            )}
             <p className="text-xs text-slate-400">Redirecting to live order tracking...</p>
           </div>
         )}
@@ -230,42 +276,75 @@ export function CartCheckoutPage() {
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
               <div>
-                <p className="text-xs text-slate-500">Ordering from</p>
-                <h2 className="text-lg font-extrabold">{cart.restaurant?.name}</h2>
+                <p className="text-xs text-slate-500">Ordering from {restaurants.length} restaurant{restaurants.length === 1 ? '' : 's'}</p>
+                <h2 className="text-lg font-extrabold">
+                  {restaurants.length === 1 ? restaurants[0].name : 'Multi-Restaurant Order'}
+                </h2>
               </div>
-              <Link to={`/restaurant/${cart.restaurant?.id}`} className="text-xs font-semibold text-orange-500 hover:underline">
-                + Add more items
+              <Link to="/" className="text-xs font-semibold text-orange-500 hover:underline">
+                + Add more
               </Link>
             </div>
 
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {items.map((item) => (
-                <div key={item.food_item_id} className="py-4 flex items-center gap-4">
-                  <FoodImage src={item.image_url} alt={item.name} className="w-16 h-16 rounded-xl object-cover shrink-0" />
-                  <div className="flex-1 min-w-0">
-                    <p className="font-bold text-sm truncate">{item.name}</p>
-                    <p className="text-xs text-slate-500">₹{item.price} each</p>
-                  </div>
-                  <div className="flex items-center gap-2 bg-slate-100 dark:bg-slate-800 rounded-xl px-2 py-1">
-                    <button onClick={() => updateQuantity(item.food_item_id, item.quantity - 1)} className="p-1">
-                      <Minus className="w-3.5 h-3.5" />
-                    </button>
-                    <span className="text-xs font-bold w-5 text-center">{item.quantity}</span>
-                    <button onClick={() => updateQuantity(item.food_item_id, item.quantity + 1)} className="p-1">
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                  <span className="font-bold text-sm w-16 text-right">₹{(item.price * item.quantity).toFixed(0)}</span>
-                  <button
-                    onClick={() => removeItem(item.food_item_id)}
-                    className="p-1.5 text-slate-400 hover:text-rose-500"
-                    title="Remove item"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+            {restaurants.map((restaurant) => (
+              <div key={restaurant.id} className="border-b border-slate-100 dark:border-slate-800 last:border-0">
+                <div className="flex items-center justify-between pt-4">
+                  <h3 className="text-sm font-bold">{restaurant.name}</h3>
+                  <Link to={`/restaurant/${restaurant.id}`} className="text-[11px] font-semibold text-orange-500 hover:underline">
+                    Add items
+                  </Link>
                 </div>
-              ))}
-            </div>
+                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {items.filter((item) => item.restaurant_id === restaurant.id).map((item) => (
+                    <div key={item.food_item_id} className="py-4 flex items-center gap-4">
+                      <FoodImage src={item.image_url} alt={item.name} className="w-16 h-16 rounded-xl object-cover shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <p className="font-bold text-sm truncate">{item.name}</p>
+                        <p className="text-xs text-slate-500">₹{item.price} each</p>
+                      </div>
+                      <div className="flex items-center gap-2 bg-slate-100 dark:bg-slate-800 rounded-xl px-2 py-1">
+                        <button onClick={() => updateQuantity(item.food_item_id, item.quantity - 1)} className="p-1">
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="text-xs font-bold w-5 text-center">{item.quantity}</span>
+                        <button onClick={() => updateQuantity(item.food_item_id, item.quantity + 1)} className="p-1">
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <span className="font-bold text-sm w-16 text-right">₹{(item.price * item.quantity).toFixed(0)}</span>
+                      <button
+                        onClick={() => removeItem(item.food_item_id)}
+                        className="p-1.5 text-slate-400 hover:text-rose-500"
+                        title="Remove item"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+
+            {cart.centralHub && (
+              <div className="mt-4 p-3.5 rounded-xl bg-orange-50 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-900">
+                <div className="flex items-start gap-2.5">
+                  <MapPin className="w-4 h-4 text-orange-600 mt-0.5 shrink-0" />
+                  <div>
+                    <p className="text-xs font-extrabold">Central Hub: {cart.centralHub.name}</p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                      Consolidation status: Preparing. Restaurant orders meet here before one final delivery.
+                    </p>
+                    {cart.centralHub.manager && (
+                      <p className="text-[11px] font-bold text-orange-700 dark:text-orange-300 mt-1">
+                        Hub Manager: {cart.centralHub.manager.name}
+                        {cart.centralHub.manager.mobile ? ` · ${cart.centralHub.manager.mobile}` : ''}
+                      </p>
+                    )}
+                    <p className="text-[10px] text-slate-500 mt-1">In-app order thread becomes available after placing your order.</p>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800">
               <label className="block text-xs font-semibold mb-1.5">Food Preparation Instructions</label>
@@ -423,7 +502,7 @@ export function CartCheckoutPage() {
 
               <button
                 type="button"
-                disabled={placing || Boolean(disabledReason)}
+                disabled={placing}
                 onClick={handlePlaceOrder}
                 className="w-full py-3.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-extrabold text-sm shadow-lg shadow-orange-500/25 disabled:opacity-50 disabled:cursor-not-allowed"
               >

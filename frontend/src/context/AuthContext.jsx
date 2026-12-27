@@ -17,6 +17,8 @@ export function AuthProvider({ children }) {
   const [customerUser, setCustomerUser] = useState(() => readStoredUser('fx_customer_user'));
   const [adminToken, setAdminToken] = useState(() => localStorage.getItem('fx_admin_token'));
   const [adminUser, setAdminUser] = useState(() => readStoredUser('fx_admin_user'));
+  const [hubToken, setHubToken] = useState(() => localStorage.getItem('fx_hub_token'));
+  const [hubUser, setHubUser] = useState(() => readStoredUser('fx_hub_user'));
   const [loading, setLoading] = useState(true);
 
   const setCustomerSession = useCallback((token, user) => {
@@ -47,8 +49,23 @@ export function AuthProvider({ children }) {
     setAdminUser(null);
   }, []);
 
+  const setHubSession = useCallback((token, user) => {
+    localStorage.setItem('fx_hub_token', token);
+    localStorage.setItem('fx_hub_user', JSON.stringify(user));
+    setHubToken(token);
+    setHubUser(user);
+  }, []);
+
+  const clearHubSession = useCallback(() => {
+    localStorage.removeItem('fx_hub_token');
+    localStorage.removeItem('fx_hub_user');
+    setHubToken(null);
+    setHubUser(null);
+  }, []);
+
   useEffect(() => {
     async function verifyStored() {
+      setLoading(true);
       if (customerToken) {
         try {
           const data = await apiRequest('/auth/me', { scope: 'customer' });
@@ -75,10 +92,23 @@ export function AuthProvider({ children }) {
           clearAdminSession();
         }
       }
+      if (hubToken) {
+        try {
+          const data = await apiRequest('/auth/me', { scope: 'hub' });
+          if (data.user?.role === 'hub_manager') {
+            setHubUser(data.user);
+            localStorage.setItem('fx_hub_user', JSON.stringify(data.user));
+          } else {
+            clearHubSession();
+          }
+        } catch {
+          clearHubSession();
+        }
+      }
       setLoading(false);
     }
     verifyStored();
-  }, [customerToken, adminToken, clearCustomerSession, clearAdminSession]);
+  }, [customerToken, adminToken, hubToken, clearCustomerSession, clearAdminSession, clearHubSession]);
 
   const logoutCustomer = useCallback(async () => {
     try {
@@ -98,6 +128,15 @@ export function AuthProvider({ children }) {
     clearAdminSession();
   }, [adminToken, clearAdminSession]);
 
+  const logoutHub = useCallback(async () => {
+    try {
+      if (hubToken) await apiRequest('/auth/logout', { method: 'POST', scope: 'hub' });
+    } catch {
+      // ignore
+    }
+    clearHubSession();
+  }, [hubToken, clearHubSession]);
+
   return (
     <AuthContext.Provider
       value={{
@@ -114,6 +153,10 @@ export function AuthProvider({ children }) {
         adminUser,
         setAdminSession,
         logoutAdmin,
+        hubToken,
+        hubUser,
+        setHubSession,
+        logoutHub,
       }}
     >
       {children}

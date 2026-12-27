@@ -55,9 +55,12 @@ export function assignBestPartnerForOrder(
 ) {
   const order = db
     .prepare(
-      `SELECT o.*, r.latitude AS rest_lat, r.longitude AS rest_lng, r.name AS restaurant_name
+      `SELECT o.*, COALESCE(h.latitude, r.latitude) AS rest_lat,
+          COALESCE(h.longitude, r.longitude) AS rest_lng, r.name AS restaurant_name
        FROM orders o
        JOIN restaurants r ON r.id = o.restaurant_id
+       LEFT JOIN multi_restaurant_orders mo ON mo.order_id = o.id
+       LEFT JOIN central_hubs h ON h.id = mo.hub_id
        WHERE o.id = ?`
     )
     .get(orderId);
@@ -316,11 +319,14 @@ export function releasePartnerForOrder(orderId, { markDelivered = false } = {}) 
 export function stepSimulatedGpsForOrder(orderId) {
   const order = db
     .prepare(
-      `SELECT o.id, o.user_id, o.status, o.delivery_lat, o.delivery_lng,
-              r.latitude AS rest_lat, r.longitude AS rest_lng,
+            `SELECT o.id, o.user_id, o.status, o.delivery_lat, o.delivery_lng,
+              COALESCE(h.latitude, r.latitude) AS rest_lat,
+              COALESCE(h.longitude, r.longitude) AS rest_lng,
               da.partner_id, dp.name AS partner_name, dp.current_lat, dp.current_lng
        FROM orders o
        JOIN restaurants r ON r.id = o.restaurant_id
+             LEFT JOIN multi_restaurant_orders mo ON mo.order_id = o.id
+             LEFT JOIN central_hubs h ON h.id = mo.hub_id
        JOIN delivery_assignments da ON da.order_id = o.id AND da.status IN ('assigned', 'picked_up')
        JOIN delivery_partners dp ON dp.id = da.partner_id
        WHERE o.id = ?

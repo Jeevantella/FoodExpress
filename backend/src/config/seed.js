@@ -1,4 +1,6 @@
 import { db, initializeSchema, runTransaction } from './db.js';
+import { haversineDistanceKm } from '../middleware/validate.js';
+import bcrypt from 'bcryptjs';
 
 export const DEFAULT_SYSTEM_SETTINGS = [
   {
@@ -144,6 +146,100 @@ export function ensureDefaultSettings() {
   }
 }
 
+function ensureCentralHubs() {
+  const insertHub = db.prepare(
+    `INSERT OR IGNORE INTO central_hubs (name, city, latitude, longitude)
+     VALUES (?, 'Bengaluru', ?, ?)`
+  );
+  insertHub.run('FoodExpress Central Hub - CBD', 12.9716, 77.5946);
+  insertHub.run('FoodExpress Central Hub - South', 12.9279, 77.6271);
+  insertHub.run('FoodExpress Central Hub - East', 12.9784, 77.6934);
+  db.prepare(
+    `UPDATE central_hubs SET is_active = 1
+     WHERE name = 'FoodExpress Central Hub - CBD'`
+  ).run();
+}
+
+const DEV_HUB_MANAGER_EMAIL = 'hub.manager@foodexpress.local';
+const DEV_HUB_MANAGER_PASSWORD = 'HubManager123!';
+
+function ensureDevHubManager() {
+  const hub = db.prepare(
+    `SELECT id FROM central_hubs WHERE is_active = 1 ORDER BY id ASC LIMIT 1`
+  ).get();
+  if (!hub) return null;
+
+  const passwordHash = bcrypt.hashSync(DEV_HUB_MANAGER_PASSWORD, 12);
+  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(DEV_HUB_MANAGER_EMAIL);
+  let userId;
+
+  if (existing) {
+    userId = existing.id;
+    db.prepare(
+      `UPDATE users
+       SET full_name = 'Development Hub Manager',
+           mobile = '9999999999',
+           password_hash = ?,
+           role = 'hub_manager',
+           status = 'active',
+           is_verified = 1,
+           is_active = 1,
+           updated_at = datetime('now')
+       WHERE id = ?`
+    ).run(passwordHash, userId);
+  } else {
+    const result = db.prepare(
+      `INSERT INTO users
+       (full_name, email, mobile, password_hash, role, status, is_verified, is_active)
+       VALUES (?, ?, '9999999999', ?, 'hub_manager', 'active', 1, 1)`
+    ).run('Development Hub Manager', DEV_HUB_MANAGER_EMAIL, passwordHash);
+    userId = Number(result.lastInsertRowid);
+  }
+
+  db.prepare(
+    `INSERT INTO hub_managers (user_id, hub_id)
+     VALUES (?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET hub_id = excluded.hub_id`
+  ).run(userId, hub.id);
+
+  return { email: DEV_HUB_MANAGER_EMAIL, password: DEV_HUB_MANAGER_PASSWORD, hubId: hub.id };
+}
+
+export function ensureDevHubInvite() {
+  if (process.env.NODE_ENV === 'production') return;
+  const hub = db.prepare('SELECT id FROM central_hubs WHERE is_active = 1 ORDER BY id ASC LIMIT 1').get();
+  if (!hub) return;
+  const existing = db
+    .prepare('SELECT id FROM hub_invites WHERE hub_id = ? AND invite_name = ?')
+    .get(hub.id, 'development-manager');
+  if (existing) return;
+  const code = process.env.HUB_MANAGER_INVITE_CODE || 'HUB-DEV-2026';
+  const codeHash = bcrypt.hashSync(code, 12);
+  db.prepare(
+    `INSERT INTO hub_invites
+     (hub_id, invite_name, code_hash, expires_at, max_uses, uses_remaining)
+     VALUES (?, 'development-manager', ?, datetime('now', '+365 days'), 100, 100)`
+  ).run(hub.id, codeHash);
+}
+
+function ensureHubRiders() {
+  const hubs = db.prepare('SELECT id, latitude, longitude FROM central_hubs WHERE is_active = 1').all();
+  const demoRiders = db
+    .prepare("SELECT id, current_lat, current_lng FROM delivery_partners WHERE name LIKE '%(Demo Rider)%'")
+    .all();
+  const assignRider = db.prepare('INSERT OR IGNORE INTO hub_riders (hub_id, partner_id) VALUES (?, ?)');
+
+  for (const rider of demoRiders) {
+    const nearestHub = hubs
+      .map((hub) => ({
+        ...hub,
+        distanceKm: haversineDistanceKm(rider.current_lat, rider.current_lng, hub.latitude, hub.longitude),
+      }))
+      .sort((left, right) => left.distanceKm - right.distanceKm || left.id - right.id)[0];
+    if (nearestHub) assignRider.run(nearestHub.id, rider.id);
+  }
+}
+
 /**
  * Populates ONLY catalog data (categories, restaurants, menus), system settings,
  * and demonstration delivery partners when empty.
@@ -152,10 +248,17 @@ export function ensureDefaultSettings() {
 export function seedDatabase() {
   initializeSchema();
   ensureDefaultSettings();
+  ensureCentralHubs();
+  const devHubManager = ensureDevHubManager();
+  ensureDevHubInvite();
+  ensureHubRiders();
 
   const restaurantCount = db.prepare('SELECT COUNT(*) AS count FROM restaurants').get().count;
   if (restaurantCount > 0) {
-    return { seeded: false, message: 'Catalog already initialized' };
+    return {
+      seeded: false,
+      message: `Catalog already initialized. Test hub manager email=${devHubManager.email} password=${devHubManager.password}`,
+    };
   }
 
   runTransaction(() => {
@@ -441,7 +544,12 @@ export function seedDatabase() {
     }
   });
 
-  return { seeded: true, message: 'Catalog, settings, and demo delivery partners initialized (0 dummy customers/orders).' };
+  ensureHubRiders();
+
+  return {
+    seeded: true,
+    message: `Catalog, settings, and demo delivery partners initialized (0 dummy customers/orders). Test hub manager email=${devHubManager.email} password=${devHubManager.password}`,
+  };
 }
 
 const isDirectRun = process.argv[1] && process.argv[1].endsWith('seed.js');

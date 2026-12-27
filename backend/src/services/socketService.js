@@ -20,13 +20,24 @@ export function initSocketServer(httpServer) {
       try {
         const decoded = jwt.verify(token, env.jwtSecret);
         const user = db
-          .prepare('SELECT id, role, token_version FROM users WHERE id = ? AND is_active = 1')
+          .prepare('SELECT id, role, status, token_version FROM users WHERE id = ? AND is_active = 1')
           .get(decoded.sub);
         if (user && user.token_version === decoded.tv) {
           socket.data.user = user;
           socket.join(`user:${user.id}`);
           if (user.role === 'admin') {
             socket.join('admin');
+          }
+          if (user.role === 'hub_manager') {
+            if (user.status !== 'active') return;
+            const assignment = db
+              .prepare(
+                `SELECT hm.hub_id FROM hub_managers hm
+                 JOIN central_hubs h ON h.id = hm.hub_id
+                 WHERE hm.user_id = ? AND h.is_active = 1`
+              )
+              .get(user.id);
+            if (assignment) socket.join(`hub:${assignment.hub_id}`);
           }
         }
       } catch {
@@ -36,7 +47,28 @@ export function initSocketServer(httpServer) {
 
     socket.on('order:subscribe', (orderId) => {
       if (!orderId) return;
-      socket.join(`order:${orderId}`);
+      const user = socket.data.user;
+      if (!user) return;
+      if (user.role === 'admin') {
+        socket.join(`order:${orderId}`);
+        return;
+      }
+      if (user.role === 'hub_manager') {
+        const assignment = db
+          .prepare(
+            `SELECT hm.hub_id FROM hub_managers hm
+             JOIN central_hubs h ON h.id = hm.hub_id
+             JOIN multi_restaurant_orders mo ON mo.hub_id = hm.hub_id
+             WHERE hm.user_id = ? AND h.is_active = 1 AND mo.order_id = ?`
+          )
+          .get(user.id, Number(orderId));
+        if (assignment) socket.join(`order:${orderId}`);
+        return;
+      }
+      const owned = db
+        .prepare('SELECT 1 FROM orders WHERE id = ? AND user_id = ?')
+        .get(Number(orderId), user.id);
+      if (owned) socket.join(`order:${orderId}`);
     });
 
     socket.on('order:unsubscribe', (orderId) => {
@@ -66,6 +98,39 @@ export function emitTrackingLocation(orderId, userId, locationPayload) {
   ioInstance.to(`order:${orderId}`).emit('tracking:location', locationPayload);
   if (userId) {
     ioInstance.to(`user:${userId}`).emit('tracking:location', locationPayload);
+  }
+}
+
+export function emitHubLegArrived(hubId, customerId, payload) {
+  if (!ioInstance) return;
+  ioInstance.to(`hub:${hubId}`).emit('hub:leg_arrived', payload);
+  if (customerId) {
+    ioInstance.to(`user:${customerId}`).emit('hub:leg_arrived', payload);
+  }
+}
+
+export function emitHubMessage(hubId, recipientUserId, recipientPartnerId, payload) {
+  if (!ioInstance) return;
+  ioInstance.to(`hub:${hubId}`).emit('hub:message', payload);
+  if (payload.order_id != null) {
+    ioInstance.to(`order:${payload.order_id}`).emit('order-thread:message', payload);
+  }
+  if (recipientUserId) {
+    ioInstance.to(`user:${recipientUserId}`).emit('hub:message', payload);
+  }
+  if (recipientPartnerId) {
+    ioInstance.to(`rider:${recipientPartnerId}`).emit('hub:message', payload);
+  }
+}
+
+export function emitHubOrderMessage(hubId, managerId, payload) {
+  if (!ioInstance) return;
+  ioInstance.to(`hub:${hubId}`).emit('hub:order_message', payload);
+  if (managerId) {
+    ioInstance.to(`user:${managerId}`).emit('hub:order_message', payload);
+  }
+  if (payload.orderId != null) {
+    ioInstance.to(`order:${payload.orderId}`).emit('order-thread:message', payload.message);
   }
 }
 

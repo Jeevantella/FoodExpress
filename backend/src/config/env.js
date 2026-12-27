@@ -34,6 +34,9 @@ export const env = {
   otpResendCooldownSeconds: Number(process.env.OTP_RESEND_COOLDOWN_SECONDS || 60),
   otpMaxAttempts: Number(process.env.OTP_MAX_ATTEMPTS || 5),
   devOtpMode: false,
+  hubManagerInviteCode:
+    process.env.HUB_MANAGER_INVITE_CODE ||
+    (process.env.NODE_ENV === 'production' ? '' : 'HUB-DEV-2026'),
   brevo: {
     apiKey: rawBrevoKey === 'YOUR_NEW_API_KEY' ? '' : rawBrevoKey,
     senderEmail: rawBrevoEmail === 'YOUR_VERIFIED_SENDER_EMAIL' ? '' : rawBrevoEmail,
