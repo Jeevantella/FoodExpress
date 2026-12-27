@@ -8,7 +8,13 @@ let ioInstance = null;
 export function initSocketServer(httpServer) {
   ioInstance = new Server(httpServer, {
     cors: {
-      origin: env.clientUrl,
+      origin(origin, callback) {
+        if (!origin || env.allowedOrigins.includes(origin)) {
+          callback(null, true);
+          return;
+        }
+        callback(new Error('Origin not allowed by CORS'));
+      },
       methods: ['GET', 'POST'],
       credentials: true,
     },

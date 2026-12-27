@@ -21,12 +21,22 @@ if (fs.existsSync(backendEnvPath)) {
 
 const rawBrevoKey = (process.env.BREVO_API_KEY || '').trim();
 const rawBrevoEmail = (process.env.BREVO_SENDER_EMAIL || '').trim();
+const configuredOrigins = (process.env.CLIENT_URLS || process.env.CLIENT_URL || '')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+const allowedOrigins = [...new Set([
+  ...configuredOrigins,
+  'http://localhost:5173',
+  'http://localhost:5174',
+])];
 
 export const env = {
   port: Number(process.env.PORT || 5000),
   nodeEnv: process.env.NODE_ENV || 'development',
   isProduction: process.env.NODE_ENV === 'production',
-  clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
+  clientUrl: allowedOrigins[0],
+  allowedOrigins,
   dbPath: path.resolve(backendDir, process.env.DB_PATH || './data/foodexpress.db'),
   jwtSecret: process.env.JWT_SECRET || 'foodexpress-jwt-secret-change-in-production',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',

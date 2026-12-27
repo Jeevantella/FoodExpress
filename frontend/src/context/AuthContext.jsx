@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { apiRequest } from '../services/api';
+import { getPortal } from '../config/portal';
 
 const AuthContext = createContext();
 
@@ -13,12 +14,13 @@ function readStoredUser(key) {
 }
 
 export function AuthProvider({ children }) {
-  const [customerToken, setCustomerToken] = useState(() => localStorage.getItem('fx_customer_token'));
-  const [customerUser, setCustomerUser] = useState(() => readStoredUser('fx_customer_user'));
-  const [adminToken, setAdminToken] = useState(() => localStorage.getItem('fx_admin_token'));
-  const [adminUser, setAdminUser] = useState(() => readStoredUser('fx_admin_user'));
-  const [hubToken, setHubToken] = useState(() => localStorage.getItem('fx_hub_token'));
-  const [hubUser, setHubUser] = useState(() => readStoredUser('fx_hub_user'));
+  const portal = getPortal();
+  const [customerToken, setCustomerToken] = useState(() => portal === 'customer' ? localStorage.getItem('fx_customer_token') : null);
+  const [customerUser, setCustomerUser] = useState(() => portal === 'customer' ? readStoredUser('fx_customer_user') : null);
+  const [adminToken, setAdminToken] = useState(() => portal === 'customer' ? localStorage.getItem('fx_admin_token') : null);
+  const [adminUser, setAdminUser] = useState(() => portal === 'customer' ? readStoredUser('fx_admin_user') : null);
+  const [hubToken, setHubToken] = useState(() => portal === 'hub' ? localStorage.getItem('fx_hub_token') : null);
+  const [hubUser, setHubUser] = useState(() => portal === 'hub' ? readStoredUser('fx_hub_user') : null);
   const [loading, setLoading] = useState(true);
 
   const setCustomerSession = useCallback((token, user) => {
@@ -66,7 +68,7 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     async function verifyStored() {
       setLoading(true);
-      if (customerToken) {
+      if (portal === 'customer' && customerToken) {
         try {
           const data = await apiRequest('/auth/me', { scope: 'customer' });
           if (data.user?.role === 'customer') {
@@ -79,7 +81,7 @@ export function AuthProvider({ children }) {
           clearCustomerSession();
         }
       }
-      if (adminToken) {
+      if (portal === 'customer' && adminToken) {
         try {
           const data = await apiRequest('/auth/me', { scope: 'admin' });
           if (data.user?.role === 'admin') {
@@ -92,7 +94,7 @@ export function AuthProvider({ children }) {
           clearAdminSession();
         }
       }
-      if (hubToken) {
+      if (portal === 'hub' && hubToken) {
         try {
           const data = await apiRequest('/auth/me', { scope: 'hub' });
           if (data.user?.role === 'hub_manager') {
@@ -108,7 +110,7 @@ export function AuthProvider({ children }) {
       setLoading(false);
     }
     verifyStored();
-  }, [customerToken, adminToken, hubToken, clearCustomerSession, clearAdminSession, clearHubSession]);
+  }, [portal, customerToken, adminToken, hubToken, clearCustomerSession, clearAdminSession, clearHubSession]);
 
   const logoutCustomer = useCallback(async () => {
     try {

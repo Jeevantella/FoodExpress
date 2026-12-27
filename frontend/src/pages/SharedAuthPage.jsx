@@ -3,8 +3,9 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Building2, KeyRound, Lock, Mail, Phone, User } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { getHubPortalUrl } from '../config/portal';
 
-export function SharedAuthPage({ defaultRole = 'customer' }) {
+export function SharedAuthPage({ defaultRole = 'customer', allowRoleSwitch = true }) {
   const [tab, setTab] = useState('signin');
   const [role, setRole] = useState(defaultRole);
   const [mode, setMode] = useState('form');
@@ -139,13 +140,15 @@ export function SharedAuthPage({ defaultRole = 'customer' }) {
           <h1 className="mt-3 text-2xl font-extrabold">FoodExpress {role === 'manager' ? 'Hub Manager' : 'Account'}</h1>
         </div>
 
-        <div className="mt-6 grid grid-cols-2 gap-1 rounded-xl bg-slate-800 p-1">
-          {['customer', 'manager'].map((item) => (
-            <button key={item} type="button" onClick={() => switchRole(item)} className={`rounded-lg py-2 text-xs font-bold ${role === item ? 'bg-teal-500 text-white' : 'text-slate-300'}`}>
-              {item === 'customer' ? 'Customer (User)' : 'Hub Manager'}
-            </button>
-          ))}
-        </div>
+        {allowRoleSwitch && (
+          <div className="mt-6 grid grid-cols-2 gap-1 rounded-xl bg-slate-800 p-1">
+            {['customer', 'manager'].map((item) => (
+              <button key={item} type="button" onClick={() => switchRole(item)} className={`rounded-lg py-2 text-xs font-bold ${role === item ? 'bg-teal-500 text-white' : 'text-slate-300'}`}>
+                {item === 'customer' ? 'Customer (User)' : 'Hub Manager'}
+              </button>
+            ))}
+          </div>
+        )}
 
         {mode !== 'otp' && (
           <div className="mt-4 grid grid-cols-2 gap-1 rounded-xl bg-slate-800 p-1">
@@ -216,7 +219,7 @@ export function SharedAuthPage({ defaultRole = 'customer' }) {
           </form>
         )}
         <div className="mt-5 text-center">
-          {role === 'manager' ? <Link to="/" className="text-xs text-slate-400 hover:text-white">Return to storefront</Link> : <Link to="/hub/login" className="text-xs text-slate-400 hover:text-white">Hub Manager Login</Link>}
+          {role === 'manager' ? <Link to="/" className="text-xs text-slate-400 hover:text-white">Return to storefront</Link> : allowRoleSwitch ? <Link to="/hub/login" className="text-xs text-slate-400 hover:text-white">Hub Manager Login</Link> : <a href={getHubPortalUrl('/login')} className="text-xs text-slate-400 hover:text-white">Hub Manager Login</a>}
         </div>
       </div>
     </div>
