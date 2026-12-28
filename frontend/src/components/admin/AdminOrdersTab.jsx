@@ -253,9 +253,9 @@ export function AdminOrdersTab({ onNotify }) {
                 <option
                   key={p.id}
                   value={p.id}
-                  disabled={p.availability_status === 'offline' || p.active_orders_count >= p.max_capacity}
+                  disabled={p.availability_status === 'offline'}
                 >
-                  {p.name} ({p.vehicle_type}) — {p.availability_status} [{p.active_orders_count}/{p.max_capacity}]
+                  {p.name} ({p.vehicle_type}) — {p.availability_status} [Active: {p.active_orders_count}]
                 </option>
               ))}
             </select>

@@ -4,6 +4,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { env } from './config/env.js';
 import { seedDatabase } from './config/seed.js';
+import { db } from './config/db.js';
 import { generalApiLimiter } from './middleware/rateLimiter.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { initSocketServer } from './services/socketService.js';
@@ -14,6 +15,7 @@ import authRoutes from './routes/authRoutes.js';
 import customerRoutes from './routes/customerRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import trackingRoutes from './routes/trackingRoutes.js';
+import hubRoutes from './routes/hubRoutes.js';
 
 // Initialize SQLite schema & seed initial demo dataset if empty
 const seedStatus = seedDatabase();
@@ -26,7 +28,13 @@ initSocketServer(httpServer);
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(
   cors({
-    origin: env.clientUrl,
+    origin(origin, callback) {
+      if (!origin || env.allowedOrigins.includes(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(new Error('Origin not allowed by CORS'));
+    },
     credentials: true,
   })
 );
@@ -43,10 +51,28 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
+app.get('/healthz', (_req, res) => {
+  res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+
+app.get('/readyz', (_req, res) => {
+  try {
+    const result = db.prepare('SELECT 1 AS ready').get();
+    res.status(result?.ready === 1 ? 200 : 503).json({
+      status: result?.ready === 1 ? 'ready' : 'not_ready',
+      timestamp: new Date().toISOString(),
+    });
+  } catch (err) {
+    res.status(503).json({ status: 'not_ready', error: err.message });
+  }
+});
+
 app.use('/api/auth', authRoutes);
 app.use('/api', customerRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/tracking', trackingRoutes);
+app.use('/api/hub', hubRoutes);
+app.use('/api/hub/:hubId', hubRoutes);
 
 app.use((_req, res) => {
   res.status(404).json({ error: 'API route not found.' });

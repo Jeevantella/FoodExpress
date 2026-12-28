@@ -1,7 +1,12 @@
 const API_BASE = '/api';
 
 export function getStoredToken(scope = 'customer') {
-  const key = scope === 'admin' ? 'fx_admin_token' : 'fx_customer_token';
+  const key =
+    scope === 'admin'
+      ? 'fx_admin_token'
+      : scope === 'hub'
+      ? 'fx_hub_token'
+      : 'fx_customer_token';
   return localStorage.getItem(key);
 }
 

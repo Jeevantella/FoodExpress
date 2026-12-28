@@ -1,7 +1,8 @@
 import express from 'express';
+import bcrypt from 'bcryptjs';
 import { db, runTransaction } from '../config/db.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
-import { isValidMobile, parsePagination, sanitizeText } from '../middleware/validate.js';
+import { isStrongPassword, isValidEmail, isValidMobile, parsePagination, sanitizeText } from '../middleware/validate.js';
 import { getAllSettingsRaw, logAudit, logRequirementChange, updateSystemSetting } from '../services/settingsService.js';
 import {
   assignBestPartnerForOrder,
@@ -22,6 +23,57 @@ const router = express.Router();
 // Every admin route requires JWT authentication + admin role
 router.use(authenticate, requireRole('admin'));
 
+router.get('/hubs', (_req, res) => {
+  const hubs = db.prepare('SELECT id, name, city, latitude, longitude FROM central_hubs WHERE is_active = 1 ORDER BY id').all();
+  res.json({ hubs });
+});
+
+router.post('/hub-managers', async (req, res, next) => {
+  try {
+    const fullName = sanitizeText(req.body.full_name ?? req.body.fullName, 100);
+    const email = sanitizeText(req.body.email, 120).toLowerCase();
+    const mobile = sanitizeText(req.body.mobile, 15);
+    const password = String(req.body.password || '');
+    const hubId = Number(req.body.hub_id ?? req.body.hubId);
+
+    if (!fullName || fullName.length < 2 || !isValidEmail(email) || !isValidMobile(mobile)) {
+      return res.status(400).json({ error: 'Valid name, email, and 10-digit mobile number are required.' });
+    }
+    if (!isStrongPassword(password)) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters long.' });
+    }
+    const hub = db.prepare('SELECT id, name FROM central_hubs WHERE id = ? AND is_active = 1').get(hubId);
+    if (!hub) return res.status(400).json({ error: 'Select an active Central Hub.' });
+    if (db.prepare('SELECT id FROM users WHERE email = ?').get(email)) {
+      return res.status(409).json({ error: 'An account with this email already exists.' });
+    }
+
+    const passwordHash = await bcrypt.hash(password, 12);
+    const user = runTransaction(() => {
+      const result = db
+        .prepare(
+          `INSERT INTO users (full_name, email, mobile, password_hash, role, is_verified, is_active)
+           VALUES (?, ?, ?, ?, 'hub_manager', 1, 1)`
+        )
+        .run(fullName, email, mobile, passwordHash);
+      const userId = result.lastInsertRowid;
+      db.prepare('INSERT INTO hub_managers (user_id, hub_id) VALUES (?, ?)').run(userId, hub.id);
+      return db.prepare('SELECT id, full_name, email, mobile, role, is_verified FROM users WHERE id = ?').get(userId);
+    });
+
+    logAudit({
+      actor: req.user,
+      action: 'CREATE_HUB_MANAGER',
+      targetType: 'hub_manager',
+      targetId: user.id,
+      details: `Assigned ${user.email} to ${hub.name}`,
+    });
+    res.status(201).json({ manager: { ...user, hub_id: hub.id, hub_name: hub.name } });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // ============================================================================
 // 1. MINIMAL DASHBOARD KPIs (Exact 7 Metrics)
 // ============================================================================
@@ -36,7 +88,7 @@ router.get('/dashboard', (_req, res) => {
         (SELECT COUNT(*) FROM orders WHERE is_simulated = 0 AND status IN ('Cancelled', 'Rejected')) AS cancelledOrders,
         (SELECT COALESCE(ROUND(SUM(total_amount), 2), 0) FROM orders WHERE is_simulated = 0 AND status NOT IN ('Cancelled', 'Rejected')) AS totalRevenue,
         (SELECT COUNT(*) FROM users WHERE role = 'customer') AS registeredCustomers,
-        (SELECT COUNT(*) FROM delivery_partners WHERE availability_status != 'offline' AND active_orders_count < max_capacity) AS availablePartners,
+        (SELECT COUNT(*) FROM delivery_partners WHERE availability_status != 'offline') AS availablePartners,
         (SELECT COUNT(*) FROM delivery_partners) AS totalPartners`
     )
     .get();
@@ -583,7 +635,17 @@ router.post('/orders/:id/reject', (req, res) => {
        updated_at = datetime('now') WHERE id = ?`
     ).run(reason, orderId);
     db.prepare(`UPDATE payments SET status = CASE WHEN status IN ('paid', 'SIMULATED_PAID') THEN 'refunded' ELSE 'failed' END WHERE order_id = ?`).run(orderId);
-    db.prepare(`UPDATE restaurants SET active_order_count = MAX(0, active_order_count - 1) WHERE id = ?`).run(order.restaurant_id);
+    const restaurantIds = db
+      .prepare('SELECT restaurant_id FROM order_suborders WHERE parent_order_id = ?')
+      .all(orderId)
+      .map((row) => row.restaurant_id);
+    for (const restaurantId of restaurantIds.length ? restaurantIds : [order.restaurant_id]) {
+      db.prepare(`UPDATE restaurants SET active_order_count = MAX(0, active_order_count - 1) WHERE id = ?`).run(
+        restaurantId
+      );
+    }
+    db.prepare(`UPDATE order_suborders SET status = 'Rejected' WHERE parent_order_id = ?`).run(orderId);
+    db.prepare(`UPDATE multi_restaurant_orders SET consolidation_status = 'Rejected' WHERE order_id = ?`).run(orderId);
     db.prepare(
       `INSERT INTO order_tracking (order_id, status, description, is_simulated_gps)
        VALUES (?, 'Rejected', ?, 1)`
@@ -615,8 +677,11 @@ router.put('/orders/:id/status', (req, res, next) => {
 
     const order = db
       .prepare(
-        `SELECT o.*, r.latitude AS rest_lat, r.longitude AS rest_lng
+        `SELECT o.*, COALESCE(h.latitude, r.latitude) AS rest_lat,
+          COALESCE(h.longitude, r.longitude) AS rest_lng
          FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
+         LEFT JOIN multi_restaurant_orders mo ON mo.order_id = o.id
+         LEFT JOIN central_hubs h ON h.id = mo.hub_id
          WHERE o.id = ?`
       )
       .get(orderId);
@@ -723,7 +788,32 @@ router.put('/orders/:id/status', (req, res, next) => {
         db.prepare(
           `UPDATE payments SET status = CASE WHEN status IN ('Pending Collection', 'pending') THEN 'paid' ELSE status END, paid_at = COALESCE(paid_at, datetime('now')) WHERE order_id = ?`
         ).run(orderId);
-        db.prepare(`UPDATE restaurants SET active_order_count = MAX(0, active_order_count - 1) WHERE id = ?`).run(order.restaurant_id);
+        const restaurantIds = db
+          .prepare('SELECT restaurant_id FROM order_suborders WHERE parent_order_id = ?')
+          .all(orderId)
+          .map((row) => row.restaurant_id);
+        for (const restaurantId of restaurantIds.length ? restaurantIds : [order.restaurant_id]) {
+          db.prepare(`UPDATE restaurants SET active_order_count = MAX(0, active_order_count - 1) WHERE id = ?`).run(
+            restaurantId
+          );
+        }
+      }
+
+      if (nextStatus === 'Ready for Pickup') {
+        db.prepare(
+          `UPDATE multi_restaurant_orders SET consolidation_status = 'At Hub' WHERE order_id = ?`
+        ).run(orderId);
+        db.prepare(`UPDATE order_suborders SET status = 'At Hub' WHERE parent_order_id = ?`).run(orderId);
+      } else if (nextStatus === 'Out for Delivery') {
+        db.prepare(
+          `UPDATE multi_restaurant_orders SET consolidation_status = 'Out for Delivery' WHERE order_id = ?`
+        ).run(orderId);
+        db.prepare(`UPDATE order_suborders SET status = 'Out for Delivery' WHERE parent_order_id = ?`).run(orderId);
+      } else if (nextStatus === 'Delivered') {
+        db.prepare(
+          `UPDATE multi_restaurant_orders SET consolidation_status = 'Delivered' WHERE order_id = ?`
+        ).run(orderId);
+        db.prepare(`UPDATE order_suborders SET status = 'Delivered' WHERE parent_order_id = ?`).run(orderId);
       }
 
       db.prepare(

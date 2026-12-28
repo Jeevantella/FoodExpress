@@ -6,9 +6,10 @@ import { apiRequest } from '../services/api';
 const SocketContext = createContext();
 
 export function SocketProvider({ children }) {
-  const { customerToken, adminToken } = useAuth();
+  const { customerToken, adminToken, hubToken } = useAuth();
   const [customerSocket, setCustomerSocket] = useState(null);
   const [adminSocket, setAdminSocket] = useState(null);
+  const [hubSocket, setHubSocket] = useState(null);
   const [toasts, setToasts] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -62,6 +63,13 @@ export function SocketProvider({ children }) {
         type: 'success',
       });
     });
+    s.on('hub:leg_arrived', (payload) => {
+      pushToast({
+        title: `Order #${payload.orderNumber || payload.orderId}`,
+        message: `${payload.restaurantName || 'A restaurant'} has arrived at the Central Hub.`,
+        type: 'success',
+      });
+    });
     setCustomerSocket(s);
     return () => s.disconnect();
   }, [customerToken, pushToast]);
@@ -76,6 +84,16 @@ export function SocketProvider({ children }) {
     return () => s.disconnect();
   }, [adminToken]);
 
+  useEffect(() => {
+    if (!hubToken) {
+      setHubSocket(null);
+      return;
+    }
+    const s = io('/', { auth: { token: hubToken }, transports: ['websocket', 'polling'] });
+    setHubSocket(s);
+    return () => s.disconnect();
+  }, [hubToken]);
+
   const markAllRead = async () => {
     if (!customerToken) return;
     await apiRequest('/customer/notifications/read-all', { method: 'PUT', scope: 'customer' });
@@ -88,6 +106,7 @@ export function SocketProvider({ children }) {
       value={{
         customerSocket,
         adminSocket,
+        hubSocket,
         toasts,
         pushToast,
         dismissToast,

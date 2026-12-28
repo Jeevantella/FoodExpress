@@ -46,7 +46,8 @@ export function initializeSchema() {
       email TEXT NOT NULL UNIQUE COLLATE NOCASE,
       mobile TEXT NOT NULL,
       password_hash TEXT NOT NULL,
-      role TEXT NOT NULL DEFAULT 'customer' CHECK(role IN ('customer', 'admin')),
+      role TEXT NOT NULL DEFAULT 'customer' CHECK(role IN ('customer', 'admin', 'hub_manager')),
+      status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'pending_approval', 'suspended', 'disabled')),
       is_verified INTEGER NOT NULL DEFAULT 0,
       is_active INTEGER NOT NULL DEFAULT 1,
       token_version INTEGER NOT NULL DEFAULT 1,
@@ -367,6 +368,170 @@ export function initializeSchema() {
       FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL
     );
 
+    CREATE TABLE IF NOT EXISTS central_hubs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT,
+      name TEXT NOT NULL UNIQUE,
+      city TEXT NOT NULL DEFAULT '',
+      latitude REAL NOT NULL,
+      longitude REAL NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS hub_invites (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      hub_id INTEGER NOT NULL,
+      invite_name TEXT NOT NULL DEFAULT 'dev',
+      code_hash TEXT NOT NULL,
+      created_by INTEGER,
+      expires_at TEXT NOT NULL,
+      max_uses INTEGER NOT NULL DEFAULT 1,
+      uses_remaining INTEGER NOT NULL DEFAULT 1,
+      used_by INTEGER,
+      used_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (hub_id) REFERENCES central_hubs(id) ON DELETE CASCADE,
+      FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL,
+      FOREIGN KEY (used_by) REFERENCES users(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS hub_batches (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      hub_id INTEGER NOT NULL,
+      rider_id INTEGER,
+      status TEXT NOT NULL DEFAULT 'released' CHECK(status IN ('released', 'cancelled', 'completed')),
+      released_at TEXT NOT NULL DEFAULT (datetime('now')),
+      released_by INTEGER,
+      FOREIGN KEY (hub_id) REFERENCES central_hubs(id) ON DELETE CASCADE,
+      FOREIGN KEY (rider_id) REFERENCES delivery_partners(id) ON DELETE SET NULL,
+      FOREIGN KEY (released_by) REFERENCES users(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS hub_batch_orders (
+      batch_id INTEGER NOT NULL,
+      order_id INTEGER NOT NULL,
+      hub_id INTEGER NOT NULL,
+      PRIMARY KEY (batch_id, order_id),
+      FOREIGN KEY (batch_id) REFERENCES hub_batches(id) ON DELETE CASCADE,
+      FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
+      FOREIGN KEY (hub_id) REFERENCES central_hubs(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS delivery_otps (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      hub_id INTEGER NOT NULL,
+      order_id INTEGER NOT NULL UNIQUE,
+      otp_hash TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      verified_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (hub_id) REFERENCES central_hubs(id) ON DELETE CASCADE,
+      FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS hub_managers (
+      user_id INTEGER PRIMARY KEY,
+      hub_id INTEGER NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (hub_id) REFERENCES central_hubs(id) ON DELETE RESTRICT
+    );
+
+    CREATE TABLE IF NOT EXISTS hub_riders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      hub_id INTEGER NOT NULL,
+      partner_id INTEGER NOT NULL UNIQUE,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      assigned_at TEXT NOT NULL DEFAULT (datetime('now')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (hub_id) REFERENCES central_hubs(id) ON DELETE CASCADE,
+      FOREIGN KEY (partner_id) REFERENCES delivery_partners(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS order_leg_arrivals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL,
+      suborder_id INTEGER,
+      hub_id INTEGER NOT NULL,
+      leg_type TEXT NOT NULL CHECK(leg_type IN ('restaurant_to_hub', 'hub_to_customer')),
+      idempotency_key TEXT NOT NULL UNIQUE,
+      arrived_at TEXT NOT NULL DEFAULT (datetime('now')),
+      notes TEXT DEFAULT '',
+      FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
+      FOREIGN KEY (suborder_id) REFERENCES order_suborders(id) ON DELETE CASCADE,
+      FOREIGN KEY (hub_id) REFERENCES central_hubs(id) ON DELETE RESTRICT
+    );
+
+    CREATE TABLE IF NOT EXISTS order_status_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL,
+      hub_id INTEGER,
+      status TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      actor_user_id INTEGER,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
+      FOREIGN KEY (hub_id) REFERENCES central_hubs(id) ON DELETE SET NULL,
+      FOREIGN KEY (actor_user_id) REFERENCES users(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS hub_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      hub_id INTEGER NOT NULL,
+      order_id INTEGER,
+      sender_user_id INTEGER NOT NULL,
+      recipient_user_id INTEGER,
+      recipient_partner_id INTEGER,
+      message TEXT NOT NULL,
+      message_type TEXT NOT NULL DEFAULT 'text' CHECK(message_type IN ('text', 'system')),
+      is_read INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (hub_id) REFERENCES central_hubs(id) ON DELETE CASCADE,
+      FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE SET NULL,
+      FOREIGN KEY (sender_user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (recipient_user_id) REFERENCES users(id) ON DELETE SET NULL,
+      FOREIGN KEY (recipient_partner_id) REFERENCES delivery_partners(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS multi_restaurant_orders (
+      order_id INTEGER PRIMARY KEY,
+      hub_id INTEGER NOT NULL,
+      centroid_lat REAL NOT NULL,
+      centroid_lng REAL NOT NULL,
+      consolidation_status TEXT NOT NULL DEFAULT 'Preparing',
+      FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
+      FOREIGN KEY (hub_id) REFERENCES central_hubs(id) ON DELETE RESTRICT
+    );
+
+    CREATE TABLE IF NOT EXISTS order_suborders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      parent_order_id INTEGER NOT NULL,
+      restaurant_id INTEGER NOT NULL,
+      hub_id INTEGER NOT NULL,
+      order_number TEXT NOT NULL UNIQUE,
+      status TEXT NOT NULL DEFAULT 'Preparing',
+      subtotal REAL NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(parent_order_id, restaurant_id),
+      FOREIGN KEY (parent_order_id) REFERENCES orders(id) ON DELETE CASCADE,
+      FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE RESTRICT,
+      FOREIGN KEY (hub_id) REFERENCES central_hubs(id) ON DELETE RESTRICT
+    );
+
+    CREATE TABLE IF NOT EXISTS order_suborder_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      suborder_id INTEGER NOT NULL,
+      food_item_id INTEGER NOT NULL,
+      item_name TEXT NOT NULL,
+      unit_price REAL NOT NULL,
+      quantity INTEGER NOT NULL CHECK(quantity > 0),
+      total_price REAL NOT NULL,
+      special_instructions TEXT DEFAULT '',
+      FOREIGN KEY (suborder_id) REFERENCES order_suborders(id) ON DELETE CASCADE,
+      FOREIGN KEY (food_item_id) REFERENCES food_items(id) ON DELETE RESTRICT
+    );
+
     -- 19. Requirement Change Logs
     CREATE TABLE IF NOT EXISTS requirement_change_logs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -386,6 +551,7 @@ export function initializeSchema() {
     -- 20. Admin Audit Logs
     CREATE TABLE IF NOT EXISTS audit_logs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
+      hub_id INTEGER,
       actor_id INTEGER,
       actor_email TEXT NOT NULL,
       action TEXT NOT NULL,
@@ -393,10 +559,137 @@ export function initializeSchema() {
       target_id TEXT DEFAULT '',
       details TEXT DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (hub_id) REFERENCES central_hubs(id) ON DELETE SET NULL,
       FOREIGN KEY (actor_id) REFERENCES users(id) ON DELETE SET NULL
     );
 
-    -- Indexes for Peak-Time Performance & Pagination
+  `);
+
+  const restCols = db.prepare('PRAGMA table_info(restaurants)').all().map((c) => c.name);
+  if (!restCols.includes('service_radius_km')) {
+    db.exec(`ALTER TABLE restaurants ADD COLUMN service_radius_km REAL NOT NULL DEFAULT 15`);
+  }
+  const hubColumns = db.prepare('PRAGMA table_info(central_hubs)').all().map((c) => c.name);
+  if (!hubColumns.includes('code')) {
+    db.exec('ALTER TABLE central_hubs ADD COLUMN code TEXT');
+  }
+  const suborderColumns = db.prepare('PRAGMA table_info(order_suborders)').all().map((c) => c.name);
+  if (!suborderColumns.includes('hub_id')) {
+    db.exec(
+      'ALTER TABLE order_suborders ADD COLUMN hub_id INTEGER REFERENCES central_hubs(id) ON DELETE RESTRICT'
+    );
+  }
+  db.prepare(
+    `UPDATE order_suborders
+     SET hub_id = (
+       SELECT mo.hub_id FROM multi_restaurant_orders mo
+       WHERE mo.order_id = order_suborders.parent_order_id
+     )
+     WHERE hub_id IS NULL`
+  ).run();
+  const activeHub = db.prepare('SELECT id FROM central_hubs WHERE is_active = 1 ORDER BY id ASC LIMIT 1').get();
+  if (activeHub) {
+    db.prepare('UPDATE order_suborders SET hub_id = ? WHERE hub_id IS NULL').run(activeHub.id);
+  }
+  db.prepare(
+    `UPDATE central_hubs SET code = 'CBD_HUB'
+     WHERE code IS NULL AND name LIKE '%CBD%'`
+  ).run();
+  db.prepare(
+    `UPDATE central_hubs SET code = 'SOUTH_HUB'
+     WHERE code IS NULL AND name LIKE '%South%'`
+  ).run();
+  db.prepare(
+    `UPDATE central_hubs SET code = 'EAST_HUB'
+     WHERE code IS NULL AND name LIKE '%East%'`
+  ).run();
+  db.prepare(
+    `UPDATE central_hubs SET code = 'NORTH_HUB'
+     WHERE code IS NULL AND name LIKE '%North%'`
+  ).run();
+  db.prepare(
+    `UPDATE central_hubs SET code = 'WEST_HUB'
+     WHERE code IS NULL AND name LIKE '%West%'`
+  ).run();
+  db.prepare(
+    `UPDATE central_hubs SET code = 'HUB_' || id WHERE code IS NULL`
+  ).run();
+  const userColumns = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+  if (!userColumns.includes('status')) {
+    db.exec(
+      `ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'
+       CHECK(status IN ('active', 'pending_approval', 'suspended', 'disabled'))`
+    );
+  }
+  const auditColumns = db.prepare('PRAGMA table_info(audit_logs)').all().map((c) => c.name);
+  if (!auditColumns.includes('hub_id')) {
+    db.exec('ALTER TABLE audit_logs ADD COLUMN hub_id INTEGER REFERENCES central_hubs(id) ON DELETE SET NULL');
+  }
+  const inviteColumns = db.prepare('PRAGMA table_info(hub_invites)').all().map((c) => c.name);
+  if (!inviteColumns.includes('invite_name')) {
+    db.exec("ALTER TABLE hub_invites ADD COLUMN invite_name TEXT NOT NULL DEFAULT 'dev'");
+  }
+  const notificationColumns = db.prepare('PRAGMA table_info(notifications)').all().map((c) => c.name);
+  if (!notificationColumns.includes('hub_id')) {
+    db.exec('ALTER TABLE notifications ADD COLUMN hub_id INTEGER REFERENCES central_hubs(id) ON DELETE SET NULL');
+  }
+  if (!notificationColumns.includes('tracking_code')) {
+    db.exec('ALTER TABLE notifications ADD COLUMN tracking_code TEXT');
+  }
+  if (!notificationColumns.includes('preview')) {
+    db.exec('ALTER TABLE notifications ADD COLUMN preview TEXT');
+  }
+
+  migrateUserRoleConstraint();
+  ensureIndexedCreatedAtColumns();
+  ensureHubMessageRiderColumn();
+  createIndexes();
+}
+
+function ensureHubMessageRiderColumn() {
+  const columns = db.prepare('PRAGMA table_info(hub_messages)').all().map((column) => column.name);
+  if (!columns.includes('recipient_partner_id')) {
+    db.exec(
+      'ALTER TABLE hub_messages ADD COLUMN recipient_partner_id INTEGER REFERENCES delivery_partners(id) ON DELETE SET NULL'
+    );
+  }
+}
+
+function ensureIndexedCreatedAtColumns() {
+  const tables = [
+    'otp_verifications',
+    'orders',
+    'order_tracking',
+    'notifications',
+    'order_leg_arrivals',
+    'order_status_events',
+    'hub_messages',
+    'requirement_change_logs',
+    'audit_logs',
+  ];
+
+  runTransaction(() => {
+    for (const table of tables) {
+      const columns = db.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name);
+      if (!columns.includes('created_at')) {
+        db.exec(`ALTER TABLE ${table} ADD COLUMN created_at TEXT`);
+      }
+
+      db.prepare(`UPDATE ${table} SET created_at = datetime('now') WHERE created_at IS NULL`).run();
+      db.exec(`
+        CREATE TRIGGER IF NOT EXISTS trg_${table}_created_at_default
+        AFTER INSERT ON ${table}
+        WHEN NEW.created_at IS NULL
+        BEGIN
+          UPDATE ${table} SET created_at = datetime('now') WHERE rowid = NEW.rowid;
+        END;
+      `);
+    }
+  });
+}
+
+function createIndexes() {
+  db.exec(`
     CREATE INDEX IF NOT EXISTS idx_otp_email_purpose ON otp_verifications(email, purpose, created_at);
     CREATE INDEX IF NOT EXISTS idx_food_restaurant ON food_items(restaurant_id, is_available);
     CREATE INDEX IF NOT EXISTS idx_food_category ON food_items(category_id, is_veg);
@@ -410,12 +703,71 @@ export function initializeSchema() {
     CREATE INDEX IF NOT EXISTS idx_assignments_partner ON delivery_assignments(partner_id, status);
     CREATE INDEX IF NOT EXISTS idx_partners_avail ON delivery_partners(availability_status, active_orders_count);
     CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, is_read, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_hub_riders_hub_active ON hub_riders(hub_id, is_active, partner_id);
+    CREATE INDEX IF NOT EXISTS idx_order_leg_arrivals_order ON order_leg_arrivals(order_id, created_at);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_order_leg_arrivals_suborder_leg
+      ON order_leg_arrivals(order_id, suborder_id, leg_type) WHERE suborder_id IS NOT NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_order_leg_arrivals_final_leg
+      ON order_leg_arrivals(order_id, leg_type) WHERE suborder_id IS NULL;
+    CREATE INDEX IF NOT EXISTS idx_order_status_events_order ON order_status_events(order_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_hub_messages_hub_created ON hub_messages(hub_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_hub_messages_recipient_read ON hub_messages(recipient_user_id, is_read, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_hub_messages_partner_thread ON hub_messages(recipient_partner_id, order_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_req_logs_created ON requirement_change_logs(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
   `);
+}
 
-  const restCols = db.prepare('PRAGMA table_info(restaurants)').all().map((c) => c.name);
-  if (!restCols.includes('service_radius_km')) {
-    db.exec(`ALTER TABLE restaurants ADD COLUMN service_radius_km REAL NOT NULL DEFAULT 15`);
+function migrateUserRoleConstraint() {
+  const userTable = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").get();
+  if (!userTable || userTable.sql.includes("'hub_manager'")) return;
+
+  const userColumns = new Set(db.prepare('PRAGMA table_info(users)').all().map((column) => column.name));
+  const createdAtExpression = userColumns.has('created_at')
+    ? "COALESCE(created_at, datetime('now'))"
+    : "datetime('now')";
+  const updatedAtExpression = userColumns.has('updated_at')
+    ? "COALESCE(updated_at, datetime('now'))"
+    : createdAtExpression;
+  const statusExpression = userColumns.has('status') ? 'COALESCE(status, \'active\')' : "'active'";
+
+  db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    db.exec(`
+      BEGIN IMMEDIATE;
+      CREATE TABLE users_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        full_name TEXT NOT NULL,
+        email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        mobile TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'customer' CHECK(role IN ('customer', 'admin', 'hub_manager')),
+        status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'pending_approval', 'suspended', 'disabled')),
+        is_verified INTEGER NOT NULL DEFAULT 0,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        token_version INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      INSERT INTO users_new (
+        id, full_name, email, mobile, password_hash, role, status, is_verified, is_active,
+        token_version, created_at, updated_at
+      )
+      SELECT id, full_name, email, mobile, password_hash, role, ${statusExpression}, is_verified, is_active,
+              token_version, ${createdAtExpression}, ${updatedAtExpression}
+      FROM users;
+      DROP TABLE users;
+      ALTER TABLE users_new RENAME TO users;
+      COMMIT;
+    `);
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // Ignore rollback errors if the transaction already closed.
+    }
+    throw err;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON');
   }
 }
